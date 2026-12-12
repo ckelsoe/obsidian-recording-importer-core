@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `isRecordingSourceAllowed` is exported, so a plugin can show which recordings
+  the source filter blocks.
+
 ## [0.3.0] - 2026-12-12
 
 ### Changed
