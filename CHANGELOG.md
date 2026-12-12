@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Auto-sync keeps a watermark instead of stopping at the first page of
+  already-imported recordings. `runAutoSyncTick` takes the previous tick's
+  `watermarkMs` and returns the next one; the caller saves it between ticks.
+  A tick reads every recording edited at or after the watermark and imports
+  every new one there, over as many ticks as the import cap needs. The old rule
+  stopped for good once the newest imports filled a page, so a backlog larger
+  than one run (time away, a long auth pause) left the rest behind.
+- `runAutoSyncTick` result: `reachedUpToDate` is gone; `olderMissing`,
+  `watermarkMs` and `rescan` are new. `rescan` asks the caller to make its next
+  tick a full scan, to reach a recording the watermark cannot place. `selectAutoSyncCandidates` returns `pending`
+  (recordings still processing) instead of `reachedUpToDate`.
+- A tick imports every changed recording it reads, even below the watermark,
+  and a new recording the list gives no version for.
+- A caller that passes no `watermarkMs` keeps no watermark: each tick imports
+  every new or changed recording on the pages it reads, up to
+  `maxPagesPerTick`. Pass `null` before the first watermark to opt in.
+
+### Added
+
+- `fullScan` and `importOlder` tick options. A full scan reads the whole list
+  and counts recordings at or below the watermark that are missing from the
+  vault (`olderMissing`). It imports them only with `importOlder`, so the
+  plugin can ask the user first.
+
+### Security
+
+- Dev dependency `minimatch` raised to 11.0.10 or later (GHSA-3924-r96c-gp9w,
+  low). It ships in no plugin bundle.
+
 ## [0.2.1] - 2026-11-12
 
 ### Fixed

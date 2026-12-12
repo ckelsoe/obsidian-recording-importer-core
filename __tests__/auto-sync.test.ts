@@ -159,11 +159,8 @@ describe('selectAutoSyncCandidates', () => {
 			rec({ id: 'below-synced', versionMs: 5 }), // in index, up-to-date, skip
 			rec({ id: 'also-new', versionMs: 1 }), // NEW, below the boundary -> must be caught
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
-			page,
-			index,
-		);
-		expect(reachedUpToDate).toBe(false); // the page produced candidates
+		const { candidates, pending } = selectAutoSyncCandidates(page, index);
+		expect(pending).toEqual([]);
 		expect(candidates.map((c) => `${c.recording.id}:${c.kind}`)).toEqual([
 			'brand-new:new',
 			'changed-old:changed',
@@ -171,7 +168,7 @@ describe('selectAutoSyncCandidates', () => {
 		]);
 	});
 
-	it('reaches the frontier only when the whole page is proven up-to-date', () => {
+	it('returns nothing for a page that is all up to date', () => {
 		const index = idx([
 			['a', { path: 'a', versionMs: 500 }],
 			['b', { path: 'b', versionMs: 500 }],
@@ -180,17 +177,13 @@ describe('selectAutoSyncCandidates', () => {
 			rec({ id: 'a', versionMs: 500 }), // up-to-date-boundary
 			rec({ id: 'b', versionMs: 400 }), // up-to-date-boundary
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
-			page,
-			index,
-		);
+		const { candidates, pending } = selectAutoSyncCandidates(page, index);
 		expect(candidates).toEqual([]);
-		expect(reachedUpToDate).toBe(true);
+		expect(pending).toEqual([]);
 	});
 
-	it('does NOT reach the frontier on a page of only legacy (no-marker) notes', () => {
-		// up-to-date-current rows cannot prove the frontier (migration rule): a
-		// ready recording can still sit below them on a later page.
+	it('returns nothing for a page of only legacy (no-marker) notes', () => {
+		// up-to-date-current rows (migration rule) are never imported.
 		const index = idx([
 			['legacy-a', { path: 'a' }], // no versionMs
 			['legacy-b', { path: 'b' }],
@@ -199,15 +192,12 @@ describe('selectAutoSyncCandidates', () => {
 			rec({ id: 'legacy-a', versionMs: 900 }),
 			rec({ id: 'legacy-b', versionMs: 800 }),
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
-			page,
-			index,
-		);
+		const { candidates, pending } = selectAutoSyncCandidates(page, index);
 		expect(candidates).toEqual([]);
-		expect(reachedUpToDate).toBe(false);
+		expect(pending).toEqual([]);
 	});
 
-	it('does NOT reach the frontier on a page of only pending wait_pull notes', () => {
+	it('reports content-less wait_pull recordings as pending, not candidates', () => {
 		const page = [
 			rec({
 				id: 'p1',
@@ -224,12 +214,9 @@ describe('selectAutoSyncCandidates', () => {
 				summaryAvailable: false,
 			}),
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
-			page,
-			idx([]),
-		);
+		const { candidates, pending } = selectAutoSyncCandidates(page, idx([]));
 		expect(candidates).toEqual([]);
-		expect(reachedUpToDate).toBe(false);
+		expect(pending.map((r) => r.id)).toEqual(['p1', 'p2']);
 	});
 
 	it('does not stop on a missing-marker note and never flags it changed', () => {
@@ -238,11 +225,8 @@ describe('selectAutoSyncCandidates', () => {
 			rec({ id: 'legacy', versionMs: 999 }), // migration: skip, do NOT stop
 			rec({ id: 'new-below', versionMs: 5 }), // must still be reached
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
-			page,
-			index,
-		);
-		expect(reachedUpToDate).toBe(false);
+		const { candidates, pending } = selectAutoSyncCandidates(page, index);
+		expect(pending).toEqual([]);
 		expect(candidates.map((c) => c.recording.id)).toEqual(['new-below']);
 	});
 
@@ -266,11 +250,8 @@ describe('selectAutoSyncCandidates', () => {
 			}),
 			rec({ id: 'ready', versionMs: 800 }),
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
-			page,
-			idx([]),
-		);
-		expect(reachedUpToDate).toBe(false);
+		const { candidates, pending } = selectAutoSyncCandidates(page, idx([]));
+		expect(pending.map((r) => r.id)).toEqual(['pending']);
 		expect(candidates.map((c) => c.recording.id)).toEqual(['ready']);
 	});
 
@@ -287,35 +268,35 @@ describe('selectAutoSyncCandidates', () => {
 	it('skips an ignored recording and keeps scanning so a ready one below is caught', () => {
 		const ignoredIds = new Set(['ignored-top' as RecordingId]);
 		const page = [
-			rec({ id: 'ignored-top', versionMs: 900 }), // ignored -> skip, NOT a frontier
+			rec({ id: 'ignored-top', versionMs: 900 }), // ignored -> skip
 			rec({ id: 'ready-below', versionMs: 800 }), // new -> candidate
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
+		const { candidates, pending } = selectAutoSyncCandidates(
 			page,
 			idx([]),
 			ignoredIds,
 		);
 		expect(candidates.map((c) => c.recording.id)).toEqual(['ready-below']);
-		expect(reachedUpToDate).toBe(false);
+		expect(pending).toEqual([]);
 	});
 
-	it('a page of only ignored recordings is not a frontier (paging continues)', () => {
+	it('returns nothing for a page of only ignored recordings', () => {
 		const ignoredIds = new Set(['i1' as RecordingId, 'i2' as RecordingId]);
 		const page = [
 			rec({ id: 'i1', versionMs: 900 }),
 			rec({ id: 'i2', versionMs: 800 }),
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
+		const { candidates, pending } = selectAutoSyncCandidates(
 			page,
 			idx([]),
 			ignoredIds,
 		);
 		expect(candidates).toEqual([]);
-		expect(reachedUpToDate).toBe(false);
+		expect(pending).toEqual([]);
 	});
 
 	// Source filter (issue #110): a blocked-source recording behaves exactly like
-	// an ignored one -- never a candidate, and never the frontier.
+	// an ignored one: never a candidate, never pending.
 	it('drops a source-blocked recording but still reaches a candidate below it', () => {
 		const filter = buildSourceFilter({
 			sourceFilterEnabled: true,
@@ -334,17 +315,17 @@ describe('selectAutoSyncCandidates', () => {
 				source: { kind: 'device', serial: 'NOTE' },
 			}),
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
+		const { candidates, pending } = selectAutoSyncCandidates(
 			page,
 			idx([]),
 			undefined,
 			filter,
 		);
 		expect(candidates.map((c) => c.recording.id)).toEqual(['wanted']);
-		expect(reachedUpToDate).toBe(false);
+		expect(pending).toEqual([]);
 	});
 
-	it('a page of only source-blocked recordings is not a frontier', () => {
+	it('returns nothing for a source-blocked recording', () => {
 		const filter = buildSourceFilter({
 			sourceFilterEnabled: true,
 			blockedDeviceSerials: ['NOTEPIN'],
@@ -357,22 +338,20 @@ describe('selectAutoSyncCandidates', () => {
 				versionMs: 900,
 				source: { kind: 'device', serial: 'NOTEPIN' },
 			}),
-			// An up-to-date recording that WOULD be a frontier on its own, but the
-			// blocked row above keeps the page from proving the frontier.
 			rec({
 				id: 'synced',
 				versionMs: 500,
 				source: { kind: 'device', serial: 'NOTE' },
 			}),
 		];
-		const { candidates, reachedUpToDate } = selectAutoSyncCandidates(
+		const { candidates, pending } = selectAutoSyncCandidates(
 			page,
 			index,
 			undefined,
 			filter,
 		);
 		expect(candidates).toEqual([]);
-		expect(reachedUpToDate).toBe(false);
+		expect(pending).toEqual([]);
 	});
 
 	it('applies no source filtering when the filter is omitted', () => {

@@ -7,10 +7,10 @@
 //
 // Detection model (verified live 2026-07-01): the list endpoint returns a
 // per-recording `version_ms` edit cursor and can be sorted `sort_by=edit_time`
-// descending. So a recording edited today (even an old one) sorts to the top,
-// and the FIRST already-current recording marks the boundary below which
-// everything is unchanged. Candidate selection is therefore O(new + changed)
-// per tick, not O(vault).
+// descending. So a recording edited today (even an old one) sorts to the top.
+// The tick keeps a watermark (see auto-sync-runner.ts): it reads only the
+// recordings edited after it, so a normal tick costs O(new + changed), not
+// O(vault).
 // -----------------------------------------------------------------------------
 
 import type { RecordingId, Recording } from './recording-model';
@@ -38,22 +38,15 @@ export { isUpdateAvailable } from './import-core';
  *  - `changed`: in the vault with a stored marker, and the listed `version_ms`
  *    is strictly greater. Re-import (overwrite) it.
  *  - `up-to-date-boundary`: in the vault with a stored marker and listed
- *    `version_ms` <= stored. Proof this recording has not changed. It is NOT a
- *    hard stop signal on its own: a NEW (never-imported) recording can sort
- *    below it in edit-time order once a backlog accumulates (for example while
- *    auto-sync was auth-paused), so paging must not terminate at the first one.
- *    `selectAutoSyncCandidates` stops only after a whole page yields nothing to
- *    import.
+ *    `version_ms` <= stored. Proof this recording has not changed.
  *  - `up-to-date-current`: in the vault but no comparable marker (imported
  *    before this feature, or the list omitted `version_ms`). Migration rule:
  *    treat as current so enabling auto-sync never mass-overwrites an existing
- *    library. NOT a stop signal (we cannot prove the boundary), so paging
- *    continues past it.
+ *    library.
  *  - `skipped-wait-pull`: still syncing from the capture device
  *    (`wait_pull === 1`); skip and catch it on a later tick.
  *  - `ignored`: the user permanently ignored this recording (its id is in the
- *    ignore set). Skip it and keep paging, exactly like `skipped-wait-pull`: it
- *    is NOT a frontier, so an importable recording below it is still reached.
+ *    ignore set). Never imported.
  */
 export type AutoSyncClassification =
 	| 'new'
@@ -131,32 +124,18 @@ interface AutoSyncCandidate {
 export interface SelectCandidatesResult {
 	readonly candidates: readonly AutoSyncCandidate[];
 	/**
-	 * True only when EVERY recording on the page is a proven-unchanged
-	 * `up-to-date-boundary` (in the vault, with a version marker, listed
-	 * `version_ms` <= stored). That is the real synced frontier, so the
-	 * scheduler stops paging. A page is deliberately NOT a frontier when it
-	 * still holds any candidate, any `up-to-date-current` (legacy note with no
-	 * marker, per the migration rule), any `skipped-wait-pull` row, or any
-	 * source-blocked row (issue #110): an importable recording can sort below
-	 * those on a later page, so paging must continue. This replaces both the old "first up-to-date recording" break
-	 * (stranded new recordings below it) and the interim "zero candidates" stop
-	 * (stranded ready recordings below an all-legacy or all-wait_pull page).
+	 * Recordings skipped because they have no content yet (`skipped-wait-pull`).
+	 * The tick does not move its watermark past one, so a later tick still sees
+	 * it once the service finishes processing.
 	 */
-	readonly reachedUpToDate: boolean;
+	readonly pending: readonly Recording[];
 }
 
 /**
  * Classify one edit-time-descending page against the index and collect the
  * importable candidates. Trashed recordings are removed first (auto-sync never
- * imports trash regardless of the show-trash display setting).
- *
- * The WHOLE page is scanned rather than stopping at the first already-synced
- * recording: a `new` (never-imported) recording can sit below an
- * `up-to-date-boundary` one in edit-time order once a backlog accumulates (for
- * example after auto-sync was auth-paused and several recordings piled up), so
- * an early break would strand it. Paging stops only when the whole page is
- * proven up-to-date (see `reachedUpToDate`), which the scheduler combines with
- * its page / import caps.
+ * imports trash regardless of the show-trash display setting). Ignored,
+ * source-blocked and already-current recordings are left out.
  */
 export function selectAutoSyncCandidates(
 	page: readonly Recording[],
@@ -170,23 +149,14 @@ export function selectAutoSyncCandidates(
 	// not fuzzy-match a new recording onto a note that belongs to another.
 	const ambiguousKeys = recordingAmbiguousKeys(visible);
 	const candidates: AutoSyncCandidate[] = [];
-	// The frontier is reached only if the page has at least one recording and
-	// every one of them is an `up-to-date-boundary`. Any candidate, legacy
-	// (`up-to-date-current`), pending (`skipped-wait-pull`), `ignored`, or
-	// source-blocked row means an importable recording could still be below, so
-	// we must keep paging.
-	let sawRecording = false;
-	let allProvenUpToDate = true;
+	const pending: Recording[] = [];
 	for (const recording of visible) {
-		sawRecording = true;
 		// A source-blocked recording (for example a device the user chose to skip)
-		// is treated exactly like an ignored one: never imported, and NOT a
-		// frontier, so an allowed recording sorted below it is still reached.
+		// is treated exactly like an ignored one: never imported.
 		if (
 			sourceFilter !== undefined &&
 			!isRecordingSourceAllowed(recording, sourceFilter)
 		) {
-			allProvenUpToDate = false;
 			continue;
 		}
 		const classification = classifyRecording(
@@ -197,15 +167,11 @@ export function selectAutoSyncCandidates(
 		);
 		if (classification === 'new' || classification === 'changed') {
 			candidates.push({ recording, kind: classification });
-			allProvenUpToDate = false;
-		} else if (classification !== 'up-to-date-boundary') {
-			// 'up-to-date-current' (legacy), 'skipped-wait-pull' (pending), or
-			// 'ignored': non-importable here, but NOT a frontier. Skip and keep
-			// scanning so a ready recording below is still reached.
-			allProvenUpToDate = false;
+		} else if (classification === 'skipped-wait-pull') {
+			pending.push(recording);
 		}
 	}
-	return { candidates, reachedUpToDate: sawRecording && allProvenUpToDate };
+	return { candidates, pending };
 }
 
 // -----------------------------------------------------------------------------
