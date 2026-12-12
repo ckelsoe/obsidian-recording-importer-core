@@ -3,9 +3,11 @@
 
 export {
 	INITIAL_AUTO_SYNC_STATE,
+	classifyRecording,
 	coerceIntervalMinutes,
 	nextAutoSyncState,
 	tickOutcomeForCategory,
+	type AutoSyncClassification,
 	type AutoSyncState,
 } from './auto-sync';
 export { runAutoSyncTick } from './auto-sync-runner';
