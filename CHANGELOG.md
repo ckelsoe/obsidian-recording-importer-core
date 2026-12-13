@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-13
+
+### Fixed
+
+- Audio was never imported for a recording when the session expired while
+  `runImport` fetched its audio link. The note was already written with a
+  current version marker, so no later sync saw the recording as changed. The
+  runner now sets the marker to 0 before it stops the batch, so the next sync
+  updates the note and imports the audio. The new `NoteWriter.markVersionStale`
+  does this.
+
 ## [0.3.2] - 2026-12-12
 
 ### Added

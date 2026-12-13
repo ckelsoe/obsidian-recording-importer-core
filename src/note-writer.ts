@@ -3707,6 +3707,30 @@ export class NoteWriter {
 	}
 
 	/**
+	 * Set the note's version marker to 0, so the next sync sees the recording as
+	 * changed and imports it again. For a step after the write that failed and
+	 * must be retried. A note with no marker, or no note, is left alone.
+	 */
+	async markVersionStale(path: string): Promise<void> {
+		const file = this.vault.getFileByPath(path);
+		if (file === null) return;
+		const marker = new RegExp(
+			`^(${this.profile.keyPrefix}-version-ms:[ \\t]*)\\d+[ \\t]*$`,
+			'm',
+		);
+		await this.vault.process(file, (content) => {
+			const body = frontmatterBody(content);
+			// Only inside the frontmatter: the body may quote a marker line.
+			const end =
+				body === null ? -1 : content.indexOf(body) + body.length;
+			const match = marker.exec(content);
+			return match === null || match.index >= end
+				? content
+				: content.replace(marker, (_line, key: string) => `${key}0`);
+		});
+	}
+
+	/**
 	 * Render the note markdown and its fold metadata for one write. Shared by the
 	 * create and overwrite branches so both compute foldInfo identically; only the
 	 * overwrite branch passes `existingFrontmatter` (to preserve user-owned values).

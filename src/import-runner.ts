@@ -448,13 +448,30 @@ export async function runImport(
 					// recording. But a mid-batch auth expiry is batch-terminal
 					// (every later recording fails the same way), so rethrow
 					// those to the outer handler that stops the batch and
-					// offers inline re-auth.
+					// offers inline re-auth. The note's version marker already
+					// reads current, so reset it first: otherwise no later run
+					// would see the recording as changed and fetch its audio.
 					if (
 						categoryAllowsReauth(
 							classifyError(audioErr, options.errorPolicy)
 								.category,
 						)
 					) {
+						try {
+							await writer.markVersionStale(writeOutcome.path);
+						} catch (markErr) {
+							emitImportDebug(
+								options,
+								'could not mark note stale',
+								{
+									recordingId: recording.id,
+									error:
+										markErr instanceof Error
+											? markErr.message
+											: String(markErr),
+								},
+							);
+						}
 						throw audioErr;
 					}
 					// Log into the debug session (not just the DevTools console)
